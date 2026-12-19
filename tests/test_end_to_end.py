@@ -123,6 +123,11 @@ def test_feedback_trigger_retrains_promotes_reloads_and_rolls_back(system, sampl
 
     models = client.get("/api/admin/models", headers=ADMIN).json()
     assert [v["version"] for v in models["versions"]] == ["3", "2", "1"]
+    # retention (KEEP_MODEL_VERSIONS=1): v1 is neither aliased nor newest -> files removed, metrics kept
+    v1 = models["versions"][-1]
+    assert v1["tags"]["artifacts"] == "pruned" and v1["metrics"]["map_at_10"] > 0
+    assert client.post("/api/admin/models/1/promote", headers=ADMIN).status_code == 409
+    assert not list(env.model_cache.glob("v*"))  # local store: bundles are used in place, never copied
     assert "wearabout_requests_total" in client.get("/metrics").text
     assert client.get("/api/admin/serving?hours=1", headers=ADMIN).json()["totals"]["requests"] >= 3
 
@@ -144,3 +149,16 @@ def test_manual_job_and_catalog_change_trigger(system):
     assert store.job(job_id)["kind"] == "reindex"
     result = run_job(store.claim_job(), store, env, registry)
     assert result["promoted"] and not evaluate(store, registry, env)["triggers"]["catalog"]["fired"]
+
+
+def test_query_photos_without_feedback_are_pruned(system, sample_image_bytes):
+    _, store, _, client, _ = system
+    rated = client.post("/api/v1/find-similar", files={"file": ("a.jpg", sample_image_bytes, "image/jpeg")}).json()
+    unrated = client.post("/api/v1/find-similar", files={"file": ("a.jpg", sample_image_bytes, "image/jpeg")}).json()
+    client.post("/api/v1/feedback", json={"request_id": rated["request_id"], "det_idx": 0,
+                                          "item_id": rated["items"][0]["results"][0]["item_id"], "label": 1})
+    assert store.prune_query_crops(max_age_hours=0) == 1
+    from pathlib import Path
+
+    assert Path(store.get_query(rated["request_id"], 0)["crop_path"]).exists()  # needed for training
+    assert store.get_query(unrated["request_id"], 0)["crop_path"] == ""

@@ -12,7 +12,7 @@ import argparse
 import json
 import time
 
-from wearabout.catalog import build_local, build_public, download_public
+from wearabout.catalog import build_local, build_public_catalog
 from wearabout.config import get_settings
 
 
@@ -22,15 +22,16 @@ def main() -> None:
     ap.add_argument("--source", choices=["public", "local"], default="public")
     ap.add_argument("--per-category", type=int, default=s.per_category)
     ap.add_argument("--local-dir", default=str(s.local_catalog_dir or ""))
+    ap.add_argument("--keep-raw", action="store_true",
+                    help="keep the ~270 MB source download in data/raw (default: temp dir, deleted after)")
     args = ap.parse_args()
 
     t0 = time.time()
     if args.source == "public":
         out = s.public_dir
         out.mkdir(parents=True, exist_ok=True)
-        print("downloading public dataset shards (cached after the first run)...")
-        shards = download_public(s.raw_dir)
-        df = build_public(shards, out, per_category=args.per_category)
+        print("downloading the public dataset (~270 MB, only the sampled 30 MB of photos are kept)...")
+        df = build_public_catalog(s, per_category=args.per_category, keep_raw=args.keep_raw)
     else:
         if not args.local_dir:
             raise SystemExit("--local-dir (or LOCAL_CATALOG_DIR) must point at your catalog folder")

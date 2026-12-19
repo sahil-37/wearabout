@@ -73,8 +73,10 @@ class Settings:
     gate_min_gain: float = field(default_factory=lambda: _float("GATE_MIN_GAIN", 0.002))
     gate_category_drop: float = field(default_factory=lambda: _float("GATE_MAX_CATEGORY_DROP", 0.03))
 
+    keep_versions: int = field(default_factory=lambda: _int("KEEP_MODEL_VERSIONS", 3))
     reload_seconds: float = field(default_factory=lambda: _float("MODEL_RELOAD_SECONDS", 10))
     admin_token: str = field(default_factory=lambda: os.environ.get("ADMIN_TOKEN", "dev-admin-token"))
+    query_crop_hours: float = field(default_factory=lambda: _float("QUERY_CROP_HOURS", 24))
     store_queries: bool = field(default_factory=lambda: _bool("STORE_QUERY_CROPS", True))
     max_upload_mb: float = field(default_factory=lambda: _float("MAX_UPLOAD_MB", 10))
     cors_origins: list[str] = field(

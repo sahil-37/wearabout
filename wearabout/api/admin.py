@@ -152,8 +152,11 @@ def router(s: Settings, store: Store, registry: Registry, rec: Recommender) -> A
 
     @r.post("/models/{version}/promote")
     def promote(version: str):
-        if version not in {v["version"] for v in registry.versions()}:
+        found = {v["version"]: v for v in registry.versions()}.get(version)
+        if not found:
             raise HTTPException(404, "no such version")
+        if found["tags"].get("artifacts") == "pruned":
+            raise HTTPException(409, f"v{version}'s model files were removed by the retention policy")
         old = registry.promote(version)
         store.event("promote", {"version": version, "previous": old, "by": "dashboard", "auto": False})
         rec.refresh()

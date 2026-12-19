@@ -8,10 +8,11 @@ enough feedback arrives, when the incoming photos drift, on a schedule, or on
 demand. New models are evaluated, gated against the current champion in an
 MLflow model registry and hot-swapped into the API with no restart.
 
-The whole system runs from one command and rebuilds itself from public data:
+The whole system runs natively from one command (no Docker needed) and
+rebuilds itself from public data:
 
 ```bash
-docker compose up --build
+make setup && make stack
 ```
 
 | | |
@@ -56,38 +57,21 @@ CPU PyTorch for training. Both share the data volume and the MLflow server.
 
 ## Quick start
 
-### Docker (recommended)
+### Native (recommended)
 
 ```bash
-cp .env.example .env            # optional: change ADMIN_TOKEN
-docker compose up --build
+make setup        # .venv (Python 3.11, ~1.5 GB, mostly PyTorch) + npm deps
+make data         # build the public catalog: 30 MB of photos (the source download is temporary)
+make bootstrap    # baseline + first fine-tuned model (about 2 min on an Apple M2 via MPS)
+make stack        # API + UI :8000, training worker, MLflow UI :5001. Ctrl-C stops all
 ```
 
 | URL | |
 |---|---|
 | http://localhost:8000 | user app |
-| http://localhost:8000/admin | developer dashboard (token = `ADMIN_TOKEN`, default `change-me`) |
+| http://localhost:8000/admin | developer dashboard (token = `ADMIN_TOKEN`, default `dev-admin-token`) |
 | http://localhost:8000/docs | OpenAPI docs |
 | http://localhost:5001 | MLflow UI (runs, metrics, registered models) |
-| http://localhost:9090 | Prometheus |
-
-On first start the worker downloads the public catalog (~270 MB, once),
-registers the ImageNet baseline (v1) and fine-tunes the first model (v2). The
-API starts serving as soon as a champion exists and hot-reloads each new one.
-In a CPU-only container an epoch takes about 70 s, so the default 6-epoch first
-fine-tune takes about 8 minutes. `EPOCHS=2 docker compose up --build` gives a
-3-minute demo (mAP@10 0.266 instead of 0.319).
-
-### Local development
-
-```bash
-make setup        # .venv (Python 3.11) + npm deps
-make data         # build the public catalog
-make bootstrap    # baseline + first fine-tuned model (about 2 min on an Apple M2 via MPS)
-make api          # :8000 (serves the built UI too: cd frontend && npm run build)
-make worker       # in a second terminal: watches triggers, runs jobs
-make ui           # optional Vite dev server on :5173
-```
 
 Then exercise the loop:
 
@@ -95,6 +79,24 @@ Then exercise the loop:
 make simulate         # 200 user-like queries + simulated 👍/👎 -> feedback trigger
 make simulate-drift   # dim, washed-out photos -> drift trigger
 ```
+
+### Docker (optional)
+
+`docker compose up --build` runs the same services plus Prometheus (:9090),
+starting from an empty volume: the worker downloads the catalog and trains
+the first model. It costs ~2.6 GB of images (CPU PyTorch is most of it), so it
+is meant for servers and CI. GitHub Actions builds both images on every push.
+`make down` removes the containers, images and volume again.
+
+### Disk footprint
+
+| What | Size | Notes |
+|---|---|---|
+| catalog photos | 30 MB | 7,473 small JPEGs; the ~270 MB source download is deleted after sampling |
+| model versions | ~50 MB each | ONNX encoder + fp16 warm-start weights + embeddings, used in place (no copies) |
+| retention | ≤ 3 + aliased | older versions keep their MLflow metrics but lose their files (`KEEP_MODEL_VERSIONS`) |
+| user photos | a few MB | crops are kept only if rated; unrated ones are deleted after 24 h (`QUERY_CROP_HOURS`) |
+| `.venv` | ~1.5 GB | PyTorch ~600 MB |
 
 ## Data
 
@@ -249,13 +251,14 @@ promote by hand from the dashboard) and `ADMIN_TOKEN`.
 ## Tests and CI
 
 ```bash
-make test      # 20 tests, ~10 s on CPU
+make test      # 21 tests, ~10 s on CPU
 ```
 
 `tests/test_end_to_end.py` runs the full loop on a tiny synthetic catalog:
 bootstrap → serve → feedback (with validation) → feedback trigger → retrain →
-gate → promotion → hot reload → rollback → catalog-change reindex. It also
-covers the admin auth and the image endpoint's refusal of traversal attempts.
+gate → promotion → hot reload → rollback → catalog-change reindex, plus model
+retention and the clean-up of unrated user photos. It also covers the admin
+auth and the image endpoint's refusal of traversal attempts.
 `tests/test_units.py` covers the catalog adapters, letterbox/NMS/decoding,
 metrics, PSI and the gate rules. GitHub Actions runs the tests, lints and
 builds the UI, and builds both Docker images.

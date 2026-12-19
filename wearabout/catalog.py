@@ -164,6 +164,24 @@ def build_public(parquets: list[Path], out_dir: Path, per_category: int = 1600, 
     return _write(df, out_dir, {"type": "public", "dataset": HF_REPO, "per_category": per_category, "seed": seed})
 
 
+def build_public_catalog(settings, per_category: int = 1600, keep_raw: bool = False) -> pd.DataFrame:
+    """Download, sample and write the public catalog.
+
+    The source shards are read from ``data/raw`` if already there; otherwise
+    they are downloaded to a temporary folder and deleted afterwards, so the
+    project only ever keeps the sampled photos (~30 MB).
+    """
+    import tempfile
+
+    out = settings.public_dir
+    out.mkdir(parents=True, exist_ok=True)
+    cached = settings.raw_dir / "fashion-product-images-small"
+    if keep_raw or cached.exists():
+        return build_public(download_public(settings.raw_dir), out, per_category=per_category)
+    with tempfile.TemporaryDirectory(prefix="wearabout-raw-") as tmp:
+        return build_public(download_public(Path(tmp)), out, per_category=per_category)
+
+
 # --------------------------------------------------------------------------
 # local source (your own catalog folder)
 # --------------------------------------------------------------------------

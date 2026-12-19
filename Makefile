@@ -2,7 +2,7 @@ PY      ?= .venv/bin/python
 API     ?= http://localhost:8000
 export MLFLOW_DISABLE_AGENT_HINT=1
 
-.PHONY: setup data bootstrap api worker ui dev test lint simulate simulate-drift up down logs clean
+.PHONY: setup data bootstrap stack api worker mlflow ui build-ui test lint simulate simulate-drift up down logs clean du
 
 setup:            ## create .venv with training + dev deps, install UI deps
 	python3.11 -m venv .venv
@@ -15,6 +15,15 @@ data:             ## download + build the public catalog (~270 MB download, cach
 
 bootstrap:        ## register the ImageNet baseline and train the first model, then exit
 	$(PY) -m wearabout.worker --once
+
+stack: build-ui   ## everything, no Docker: API + UI on :8000, worker, MLflow UI on :5001 (Ctrl-C stops all)
+	$(MAKE) -j3 api worker mlflow
+
+build-ui:
+	cd frontend && npm run build
+
+mlflow:           ## MLflow UI over the local registry
+	$(PY) -m mlflow ui --backend-store-uri sqlite:///data/mlops/mlflow.db --port 5001
 
 api:              ## serve the API (+ built UI if frontend/dist exists) on :8000
 	$(PY) -m uvicorn --factory wearabout.api.app:create_app --port 8000 --reload --reload-dir wearabout
@@ -37,14 +46,17 @@ simulate:         ## 200 user-like requests with simulated thumbs up/down
 simulate-drift:   ## dim, desaturated photos to trip the drift trigger
 	$(PY) -m scripts.simulate_traffic --api $(API) --n 120 --rate 0 --drift
 
-up:               ## full stack in Docker: api, worker, mlflow, prometheus
+up:               ## optional: same stack in Docker (+ Prometheus); builds ~2.6 GB of images
 	docker compose up --build -d
 
-down:
-	docker compose down
+down:             ## stop Docker and delete its images + volume
+	docker compose down -v --rmi local
 
 logs:
 	docker compose logs -f api worker
 
 clean:            ## wipe local MLOps state (models, jobs, feedback); keeps the catalog
 	rm -rf data/mlops
+
+du:               ## what the project keeps on disk
+	@du -sh data/catalog data/mlops .venv frontend/node_modules 2>/dev/null || true

@@ -395,7 +395,9 @@ function ModelsSection({ models, onPromote }) {
                 <td className="px-3 py-2">{num(v.metrics.feedback_pair_acc, 2)}</td>
                 <td className="px-3 py-2"><span className="flex items-center gap-1.5"><StatusIcon status={v.tags.gate === 'passed' ? 'good' : 'critical'} />{v.tags.gate}</span></td>
                 <td className="px-3 py-2 text-white/40">{fmtAgo(v.created)}</td>
-                <td className="px-3 py-2 text-right">{!v.aliases.includes('champion') && (
+                <td className="px-3 py-2 text-right">{v.tags.artifacts === 'pruned' ? (
+                  <span className="text-white/25" title="Model files removed by the retention policy (KEEP_MODEL_VERSIONS); metrics stay in MLflow">files pruned</span>
+                ) : !v.aliases.includes('champion') && (
                   <button onClick={() => onPromote(v.version)} className="text-white/40 hover:text-white">Promote</button>
                 )}</td>
               </tr>

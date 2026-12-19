@@ -15,7 +15,7 @@ import signal
 import time
 import traceback
 
-from wearabout.catalog import build_public, download_public
+from wearabout.catalog import build_public_catalog
 from wearabout.config import get_settings
 from wearabout.db import Store
 from wearabout.registry import CHAMPION, Registry
@@ -35,8 +35,7 @@ def ensure_catalog(s) -> None:
     if (s.public_dir / "catalog.csv").exists():
         return
     log.info("public catalog missing: downloading and building it (one-off)")
-    s.public_dir.mkdir(parents=True, exist_ok=True)
-    build_public(download_public(s.raw_dir), s.public_dir, per_category=s.per_category)
+    build_public_catalog(s, per_category=s.per_category)
 
 
 def bootstrap(store: Store, registry: Registry) -> None:
@@ -76,6 +75,7 @@ def main() -> None:
     ensure_catalog(s)
     bootstrap(store, registry)
 
+    last_cleanup = 0.0
     while not _stop:
         store.set_kv("worker_heartbeat", {"pid": os.getpid()})
         job = store.claim_job()
@@ -84,6 +84,10 @@ def main() -> None:
             continue
         if args.once:
             break
+        if time.time() - last_cleanup > 3600:
+            if n := store.prune_query_crops(s.query_crop_hours):
+                log.info("removed %d query photo folders with no feedback", n)
+            last_cleanup = time.time()
         try:
             state = evaluate(store, registry, s)
             store.set_kv("trigger_state", {k: v for k, v in state.items() if k != "drift"})

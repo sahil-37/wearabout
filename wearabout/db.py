@@ -118,6 +118,30 @@ class Store:
     def max_feedback_id(self) -> int:
         return self.query("SELECT COALESCE(MAX(id), 0) AS m FROM feedback")[0]["m"]
 
+    def prune_query_crops(self, max_age_hours: float) -> int:
+        """Delete saved query photos that never received feedback.
+
+        Crops are only needed as training pairs for rated results, so a
+        request without feedback older than ``max_age_hours`` loses its photos
+        (its log row and metrics stay).
+        """
+        import shutil
+
+        cutoff = time.time() - max_age_hours * 3600
+        rows = self.query(
+            "SELECT DISTINCT q.request_id, q.crop_path FROM queries q JOIN requests r ON r.id = q.request_id "
+            "WHERE r.ts < ? AND q.crop_path != '' AND NOT EXISTS "
+            "(SELECT 1 FROM feedback f WHERE f.request_id = q.request_id)", (cutoff,))
+        dirs = {Path(r["crop_path"]).parent for r in rows}
+        for d in dirs:
+            shutil.rmtree(d, ignore_errors=True)
+        ids = sorted({r["request_id"] for r in rows})
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            self._exec(f"UPDATE queries SET crop_path='' WHERE request_id IN ({','.join('?' * len(chunk))})",
+                       tuple(chunk))
+        return len(dirs)
+
     # ---- jobs -------------------------------------------------------------
     def enqueue(self, kind: str, trigger: str, reason: str) -> int:
         cur = self._exec("INSERT INTO jobs (created, kind, trigger, reason, status) VALUES (?,?,?,?, 'queued')",

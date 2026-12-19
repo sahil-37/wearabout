@@ -61,7 +61,7 @@ def env(tmp_path, monkeypatch):
         "FINETUNE_EPOCHS": "1", "BATCH_SIZE": "16", "TRAIN_DEVICE": "cpu", "TRAIN_WORKERS": "0",
         "FEEDBACK_TRIGGER": "4", "TRIGGER_COOLDOWN_MINUTES": "0", "ADMIN_TOKEN": "test-token",
         "MLFLOW_TRACKING_URI": "", "STORE_QUERY_CROPS": "1", "GATE_MIN_GAIN": "-1", "GATE_MAX_CATEGORY_DROP": "1", "GATE_TOLERANCE": "1",
-        "MLFLOW_DISABLE_AGENT_HINT": "1",
+        "MLFLOW_DISABLE_AGENT_HINT": "1", "KEEP_MODEL_VERSIONS": "1",
     }
     for k, v in vals.items():
         monkeypatch.setenv(k, v)

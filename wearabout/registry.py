@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
+from urllib.parse import urlparse
 
 import mlflow
 from mlflow import MlflowClient
@@ -115,8 +116,22 @@ class Registry:
     def run_id(self, version: str) -> str:
         return self.client.get_model_version(self.name, str(version)).run_id
 
+    def _source(self, version: str) -> str:
+        return self.client.get_model_version(self.name, str(version)).source
+
     def download(self, version: str) -> Path:
-        """Fetch a bundle into the local cache (once per version)."""
+        """Local path of a bundle.
+
+        With a local artifact store (the default) the bundle is used in place,
+        so nothing is copied. With a remote MLflow server it is downloaded into
+        the cache once per version.
+        """
+        src = self._source(version)
+        if src.startswith("file://") or src.startswith("/"):
+            local = Path(urlparse(src).path) if src.startswith("file://") else Path(src)
+            if not (local / "config.json").exists():
+                raise FileNotFoundError(f"artifacts of v{version} were pruned by the retention policy")
+            return local
         dest = self.cache / f"v{version}"
         if (dest / "config.json").exists():
             return dest
@@ -129,6 +144,35 @@ class Registry:
         (tmp / "bundle").rename(dest)
         shutil.rmtree(tmp, ignore_errors=True)
         return dest
+
+    # ---- retention ----------------------------------------------------------
+    def apply_retention(self, keep_last: int) -> list[str]:
+        """Delete bundle files of old versions to bound disk use.
+
+        Kept: every aliased version (champion, challenger, previous) and the
+        ``keep_last`` newest. Pruned versions keep their MLflow run, metrics
+        and registry entry, tagged ``artifacts=pruned``; only the files go.
+        """
+        from mlflow.store.artifact.artifact_repository_registry import get_artifact_repository
+
+        versions = self.versions()
+        keep = {v["version"] for v in versions if v["aliases"]}
+        keep |= {v["version"] for v in versions[:keep_last]}
+        pruned = []
+        for v in versions:
+            if v["version"] in keep or v["tags"].get("artifacts") == "pruned":
+                continue
+            try:
+                get_artifact_repository(self._source(v["version"])).delete_artifacts()
+            except Exception:  # already gone or store without delete support
+                pass
+            shutil.rmtree(self.cache / f"v{v['version']}", ignore_errors=True)
+            self.set_tag(v["version"], "artifacts", "pruned")
+            pruned.append(v["version"])
+        for d in self.cache.glob("v*"):  # stale download cache (remote mode)
+            if d.name[1:] not in keep:
+                shutil.rmtree(d, ignore_errors=True)
+        return pruned
 
     def bundle_eval(self, version: str) -> dict:
         return json.loads((self.download(version) / "eval.json").read_text())

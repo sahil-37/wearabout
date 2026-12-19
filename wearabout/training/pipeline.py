@@ -157,6 +157,11 @@ def flat_metrics(m: dict) -> dict:
 # --------------------------------------------------------------------------
 # bundle construction
 # --------------------------------------------------------------------------
+def half_state(module) -> dict:
+    """fp16 copy of a state dict: the warm-start checkpoint at half the size."""
+    return {k: v.half() if v.is_floating_point() else v for k, v in module.state_dict().items()}
+
+
 def export_onnx(model, size: int, path: Path) -> float:
     """Export to ONNX and return the max abs difference vs PyTorch on a random batch."""
     import torch
@@ -260,7 +265,7 @@ def run_baseline(ctx: JobContext, trigger: str) -> dict:
         bundle = Path(tmp)
         ctx.progress(0.1, "exporting ImageNet baseline to ONNX")
         diff = export_onnx(model, s.img_size, bundle / "encoder.onnx")
-        torch.save({"model": model.state_dict(), "classes": None, "proxy": None, "backbone": s.backbone,
+        torch.save({"model": half_state(model), "classes": None, "proxy": None, "backbone": s.backbone,
                     "emb_dim": None}, bundle / "encoder.pt")
         model.to(device)
         info = write_embeddings(bundle, lambda p: embed(model, p, s.img_size, device), cats, ctx, 0.2, 0.8)
@@ -314,9 +319,9 @@ def run_train(ctx: JobContext, trigger: str) -> dict:
     if champ_v:
         ckpt = torch.load(reg.download(champ_v) / "encoder.pt", map_location="cpu", weights_only=False)
         if ckpt.get("emb_dim") == 128 and ckpt.get("backbone") == s.backbone:
-            model.load_state_dict(ckpt["model"])
+            model.load_state_dict({k: v.float() if v.is_floating_point() else v for k, v in ckpt["model"].items()})
             if ckpt.get("classes") == classes:
-                proxy.load_state_dict(ckpt["proxy"])
+                proxy.load_state_dict({k: v.float() for k, v in ckpt["proxy"].items()})
             parent, epochs = f"v{champ_v}", s.finetune_epochs
     ctx.log(f"device={device}, start from {parent}, {epochs} epochs")
 
@@ -334,7 +339,7 @@ def run_train(ctx: JobContext, trigger: str) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         bundle = Path(tmp)
         ctx.progress(0.67, "exporting to ONNX and checking parity with PyTorch")
-        torch.save({"model": model.cpu().state_dict(), "proxy": proxy.cpu().state_dict(), "classes": classes,
+        torch.save({"model": half_state(model.cpu()), "proxy": half_state(proxy.cpu()), "classes": classes,
                     "backbone": s.backbone, "emb_dim": 128}, bundle / "encoder.pt")
         diff = export_onnx(model, s.img_size, bundle / "encoder.onnx")
         if diff > 1e-3:
@@ -386,6 +391,8 @@ def run_job(job: dict, store: Store, settings: Settings, registry: Registry) -> 
     ctx = JobContext(job["id"], store, settings, registry)
     ctx.log(f"starting {job['kind']} job (trigger: {job['trigger']}; {job['reason']})")
     result = RUNNERS[job["kind"]](ctx, job["trigger"])
+    if pruned := registry.apply_retention(settings.keep_versions):
+        ctx.log(f"retention: removed model files of v{', v'.join(pruned)} (metrics stay in MLflow)")
     store.update_job(job["id"], status="succeeded", finished=time.time(), progress=1.0, stage="done",
                      version=result["version"], run_id=result["run_id"], metrics=result["metrics"],
                      champion_metrics=result["champion_metrics"], gate=result["gate"],
