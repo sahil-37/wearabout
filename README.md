@@ -93,7 +93,7 @@ is meant for servers and CI. GitHub Actions builds both images on every push.
 | What | Size | Notes |
 |---|---|---|
 | catalog photos | 30 MB | 7,473 small JPEGs; the ~270 MB source download is deleted after sampling |
-| model versions | ~50 MB each | ONNX encoder + fp16 warm-start weights + embeddings, used in place (no copies) |
+| model versions | ~70 MB each | ONNX encoder (45 MB) + fp16 warm-start weights (22 MB) + embeddings, used in place (no copies) |
 | retention | ≤ 3 + aliased | older versions keep their MLflow metrics but lose their files (`KEEP_MODEL_VERSIONS`) |
 | user photos | a few MB | crops are kept only if rated; unrated ones are deleted after 24 h (`QUERY_CROP_HOURS`) |
 | `.venv` | ~1.5 GB | PyTorch ~600 MB |
