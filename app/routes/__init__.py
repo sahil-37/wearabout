@@ -1,3 +1,0 @@
-"""
-Routes module - API endpoints
-"""

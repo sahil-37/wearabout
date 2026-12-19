@@ -1,255 +1,85 @@
+"""Shared fixtures: an isolated data dir with a tiny synthetic catalog.
+
+The synthetic catalog mimics the public one (same columns, five categories,
+article type + colour labels) with flat-colour shapes, so the whole pipeline
+(train, export, register, serve, feedback, retrain) runs in seconds on CPU
+without any download.
 """
-Shared pytest fixtures for Buy Me That Look API tests
-"""
+from __future__ import annotations
 
 import os
-import sys
-import tempfile
-from pathlib import Path
-from typing import Generator
-from unittest.mock import MagicMock, patch
 
 import numpy as np
+import pandas as pd
 import pytest
-from fastapi.testclient import TestClient
+from PIL import Image, ImageDraw
 
-# Add project root to path
-sys.path.insert(0, str(Path(__file__).parent.parent))
+from wearabout.catalog import _write, split_of
 
-from main import app
-
-
-# ============================================================================
-# API Client Fixtures
-# ============================================================================
-
-@pytest.fixture(scope="module")
-def client() -> Generator[TestClient, None, None]:
-    """
-    FastAPI test client fixture.
-    Uses module scope to reuse client across tests in same module.
-    """
-    with TestClient(app) as test_client:
-        yield test_client
+COLOURS = {"Red": (200, 30, 30), "Blue": (30, 60, 200), "Black": (20, 20, 20), "Green": (30, 160, 60)}
+TYPES = {"topwear": "Tshirts", "bottomwear": "Jeans", "footwear": "Casual Shoes", "eyewear": "Sunglasses",
+         "handbag": "Handbags"}
+SHAPES = {"topwear": "rect", "bottomwear": "tall", "footwear": "wide", "eyewear": "ellipse", "handbag": "square"}
 
 
-@pytest.fixture(scope="function")
-def fresh_client() -> Generator[TestClient, None, None]:
-    """
-    Fresh FastAPI test client for tests that need isolation.
-    """
-    with TestClient(app) as test_client:
-        yield test_client
+def draw(category: str, colour: str, rng: np.random.Generator) -> Image.Image:
+    img = Image.new("RGB", (48, 64), (255, 255, 255))
+    d = ImageDraw.Draw(img)
+    rgb = tuple(int(np.clip(c + rng.integers(-20, 20), 0, 255)) for c in COLOURS[colour])
+    j = int(rng.integers(-3, 4))
+    box = {"rect": (8, 12, 40, 44), "tall": (16, 4, 32, 60), "wide": (4, 36, 44, 52),
+           "ellipse": (6, 24, 42, 40), "square": (10, 18, 38, 46)}[SHAPES[category]]
+    box = (box[0] + j, box[1] + j, box[2] + j, box[3] + j)
+    (d.ellipse if SHAPES[category] == "ellipse" else d.rectangle)(box, fill=rgb)
+    return img
 
 
-# ============================================================================
-# Image Fixtures
-# ============================================================================
-
-@pytest.fixture
-def sample_image_path(tmp_path: Path) -> str:
-    """
-    Create a sample test image and return its path.
-    Creates a simple 224x224 RGB image.
-    """
-    import cv2
-
-    # Create a simple test image with some color variation
-    img = np.zeros((224, 224, 3), dtype=np.uint8)
-
-    # Add some color regions for feature extraction tests
-    img[0:112, 0:112] = [255, 0, 0]    # Red quadrant (BGR)
-    img[0:112, 112:224] = [0, 255, 0]  # Green quadrant
-    img[112:224, 0:112] = [0, 0, 255]  # Blue quadrant
-    img[112:224, 112:224] = [128, 128, 128]  # Gray quadrant
-
-    image_path = tmp_path / "test_image.jpg"
-    cv2.imwrite(str(image_path), img)
-
-    return str(image_path)
+def make_catalog(folder, per_combo: int = 6, seed: int = 0) -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
+    (folder / "images").mkdir(parents=True, exist_ok=True)
+    rows, n = [], 0
+    for cat, at in TYPES.items():
+        for colour in COLOURS:
+            for _ in range(per_combo):
+                item_id = str(10000 + n)
+                n += 1
+                draw(cat, colour, rng).save(folder / "images" / f"{item_id}.jpg")
+                rows.append({"item_id": item_id, "name": f"Test {colour} {at}", "brand": "", "category": cat,
+                             "article_type": at, "colour": colour, "gender": ["men", "women", "unisex"][n % 3],
+                             "price": np.nan, "product_url": "", "image": f"images/{item_id}.jpg",
+                             "split": split_of(item_id)})
+    return _write(pd.DataFrame(rows), folder, {"type": "synthetic", "seed": seed})
 
 
-@pytest.fixture
-def sample_person_image(tmp_path: Path) -> str:
-    """
-    Create a sample image that mimics a person silhouette.
-    """
-    import cv2
+@pytest.fixture()
+def env(tmp_path, monkeypatch):
+    """Point every setting at a temp dir and use the tiny CPU training config."""
+    from wearabout.config import get_settings, reset_settings
 
-    img = np.ones((480, 640, 3), dtype=np.uint8) * 200  # Light gray background
-
-    # Draw a simple person-like shape
-    cv2.rectangle(img, (270, 50), (370, 150), (100, 100, 100), -1)  # Head
-    cv2.rectangle(img, (250, 150), (390, 350), (80, 80, 80), -1)    # Body
-    cv2.rectangle(img, (260, 350), (310, 480), (60, 60, 60), -1)    # Left leg
-    cv2.rectangle(img, (330, 350), (380, 480), (60, 60, 60), -1)    # Right leg
-
-    image_path = tmp_path / "person_image.jpg"
-    cv2.imwrite(str(image_path), img)
-
-    return str(image_path)
-
-
-@pytest.fixture
-def invalid_image_path(tmp_path: Path) -> str:
-    """
-    Create an invalid/corrupted image file.
-    """
-    invalid_path = tmp_path / "invalid.jpg"
-    invalid_path.write_text("not an image")
-    return str(invalid_path)
-
-
-@pytest.fixture
-def sample_image_bytes(sample_image_path: str) -> bytes:
-    """
-    Return sample image as bytes for upload tests.
-    """
-    with open(sample_image_path, "rb") as f:
-        return f.read()
-
-
-# ============================================================================
-# Feature Extraction Fixtures
-# ============================================================================
-
-@pytest.fixture
-def mock_feature_extractor():
-    """
-    Mock feature extractor that returns consistent features.
-    """
-    mock = MagicMock()
-    mock.extract_features.return_value = np.random.randn(2048).astype(np.float32)
-    mock.extract_batch_features.return_value = [
-        np.random.randn(2048).astype(np.float32) for _ in range(3)
-    ]
-    return mock
-
-
-@pytest.fixture
-def sample_features() -> np.ndarray:
-    """
-    Generate sample feature vector for testing.
-    """
-    np.random.seed(42)  # For reproducibility
-    return np.random.randn(2048).astype(np.float32)
-
-
-@pytest.fixture
-def sample_features_batch() -> list:
-    """
-    Generate batch of sample feature vectors.
-    """
-    np.random.seed(42)
-    return [np.random.randn(2048).astype(np.float32) for _ in range(5)]
-
-
-# ============================================================================
-# Database Fixtures
-# ============================================================================
-
-@pytest.fixture
-def mock_features_database(tmp_path: Path) -> dict:
-    """
-    Create mock features database for testing.
-    """
-    import pickle
-
-    np.random.seed(42)
-
-    # Create mock features
-    features = {
-        f"product_{i}.jpg": np.random.randn(2048).astype(np.float32)
-        for i in range(50)
+    vals = {
+        "WEARABOUT_DATA_DIR": str(tmp_path / "data"), "BACKBONE": "tiny", "IMG_SIZE": "32", "EPOCHS": "2",
+        "FINETUNE_EPOCHS": "1", "BATCH_SIZE": "16", "TRAIN_DEVICE": "cpu", "TRAIN_WORKERS": "0",
+        "FEEDBACK_TRIGGER": "4", "TRIGGER_COOLDOWN_MINUTES": "0", "ADMIN_TOKEN": "test-token",
+        "MLFLOW_TRACKING_URI": "", "STORE_QUERY_CROPS": "1", "GATE_MIN_GAIN": "-1", "GATE_MAX_CATEGORY_DROP": "1", "GATE_TOLERANCE": "1",
+        "MLFLOW_DISABLE_AGENT_HINT": "1",
     }
-
-    # Save to pickle file
-    features_path = tmp_path / "features.pkl"
-    with open(features_path, "wb") as f:
-        pickle.dump(features, f)
-
-    return {
-        "features": features,
-        "path": str(features_path)
-    }
+    for k, v in vals.items():
+        monkeypatch.setenv(k, v)
+    reset_settings()
+    s = get_settings()
+    s.ensure_dirs()
+    make_catalog(s.public_dir)
+    yield s
+    reset_settings()
 
 
-@pytest.fixture
-def mock_metadata(tmp_path: Path) -> dict:
-    """
-    Create mock metadata for testing.
-    """
-    import json
+@pytest.fixture()
+def sample_image_bytes():
+    import io
 
-    metadata = {
-        "categories": ["topwear", "bottomwear", "footwear", "eyewear", "handbag"],
-        "total_products": 50,
-        "feature_dim": 2048,
-        "products": {
-            f"product_{i}.jpg": {
-                "category": ["topwear", "bottomwear", "footwear", "eyewear", "handbag"][i % 5],
-                "id": i
-            }
-            for i in range(50)
-        }
-    }
-
-    metadata_path = tmp_path / "metadata.json"
-    with open(metadata_path, "w") as f:
-        json.dump(metadata, f)
-
-    return {
-        "metadata": metadata,
-        "path": str(metadata_path)
-    }
+    buf = io.BytesIO()
+    draw("topwear", "Red", np.random.default_rng(1)).resize((96, 128)).save(buf, format="JPEG")
+    return buf.getvalue()
 
 
-# ============================================================================
-# Environment Fixtures
-# ============================================================================
-
-@pytest.fixture
-def mock_env_vars(monkeypatch):
-    """
-    Set mock environment variables for testing.
-    """
-    monkeypatch.setenv("ENVIRONMENT", "testing")
-    monkeypatch.setenv("DEBUG", "True")
-    monkeypatch.setenv("HOST", "127.0.0.1")
-    monkeypatch.setenv("PORT", "8000")
-
-
-@pytest.fixture
-def temp_upload_dir(tmp_path: Path) -> Path:
-    """
-    Create temporary upload directory.
-    """
-    upload_dir = tmp_path / "uploads"
-    upload_dir.mkdir(exist_ok=True)
-    return upload_dir
-
-
-# ============================================================================
-# Cleanup Fixtures
-# ============================================================================
-
-@pytest.fixture(autouse=True)
-def cleanup_temp_files():
-    """
-    Automatically clean up temporary files after each test.
-    """
-    yield
-    # Cleanup happens automatically with tmp_path fixture
-
-
-# ============================================================================
-# Markers
-# ============================================================================
-
-def pytest_configure(config):
-    """
-    Register custom markers.
-    """
-    config.addinivalue_line("markers", "unit: mark test as unit test")
-    config.addinivalue_line("markers", "integration: mark test as integration test")
-    config.addinivalue_line("markers", "slow: mark test as slow running")
+os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")

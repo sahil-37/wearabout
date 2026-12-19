@@ -4,7 +4,7 @@ import PreviewImage from './components/PreviewImage'
 import ProductCard from './components/ProductCard'
 import GenderFilter from './components/GenderFilter'
 import ModeToggle from './components/ModeToggle'
-import { getRecommendations, findSimilar } from './api'
+import { getRecommendations, findSimilar, sendFeedback } from './api'
 import './index.css'
 
 const STATES = { IDLE: 'idle', LOADING: 'loading', DONE: 'done', ERROR: 'error' }
@@ -13,13 +13,16 @@ export default function App() {
   const [state, setState]     = useState(STATES.IDLE)
   const [file, setFile]       = useState(null)
   const [preview, setPreview] = useState(null)
-  const [gender, setGender]   = useState('unisex')
+  const [gender, setGender]   = useState('all')
   const [mode, setMode]       = useState('recommend')
   const [result, setResult]   = useState(null)
   const [error, setError]     = useState(null)
+  const [active, setActive]   = useState(null)
+  const [ratings, setRatings] = useState({})
 
-  const items      = result?.recommendations ?? result?.similar_items ?? []
-  const detections = result?.detections ?? []
+  const groups = result?.items ?? []
+  const total  = groups.reduce((n, g) => n + g.results.length, 0)
+  const detected = groups.filter((g) => g.source === 'detector').length
 
   const handleFile = useCallback((f) => {
     setFile(f)
@@ -33,16 +36,26 @@ export default function App() {
     if (!file) return
     setState(STATES.LOADING)
     setError(null)
+    setRatings({})
     try {
       const data = mode === 'recommend'
-        ? await getRecommendations(file, gender, 20)
-        : await findSimilar(file, 20)
-      if (!data.success) throw new Error(data.error || 'Unknown error')
+        ? await getRecommendations(file, gender, 6)
+        : await findSimilar(file, gender, 12)
       setResult(data)
       setState(STATES.DONE)
     } catch (e) {
       setError(e.message)
       setState(STATES.ERROR)
+    }
+  }
+
+  async function rate(detIdx, itemId, label) {
+    const key = `${detIdx}:${itemId}`
+    setRatings((r) => ({ ...r, [key]: label }))
+    try {
+      await sendFeedback({ requestId: result.request_id, detIdx, itemId, label })
+    } catch {
+      setRatings((r) => ({ ...r, [key]: undefined }))
     }
   }
 
@@ -55,7 +68,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0a0a0a]">
+    <div className="min-h-screen bg-[#0a0a0a] flex flex-col">
 
       {/* ── header ── */}
       <header className="border-b border-white/5 sticky top-0 z-20 bg-[#0a0a0a]/90 backdrop-blur-xl">
@@ -72,14 +85,14 @@ export default function App() {
           {/* only show controls in header when image is loaded */}
           {preview && (
             <div className="flex items-center gap-3">
-              <ModeToggle mode={mode} onChange={(m) => { setMode(m); setResult(null) }} />
+              <ModeToggle mode={mode} onChange={(m) => { setMode(m); setResult(null); setState(STATES.IDLE) }} />
               <GenderFilter value={gender} onChange={setGender} />
             </div>
           )}
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-6">
+      <main className="max-w-7xl w-full mx-auto px-6 flex-1">
 
         {/* ── landing / upload ── */}
         {!preview && (
@@ -100,7 +113,7 @@ export default function App() {
 
             <div className="w-full max-w-xl flex flex-col gap-3">
               <div className="flex items-center justify-between">
-                <ModeToggle mode={mode} onChange={(m) => { setMode(m) }} />
+                <ModeToggle mode={mode} onChange={setMode} />
                 <GenderFilter value={gender} onChange={setGender} />
               </div>
               <UploadZone onFile={handleFile} disabled={false} />
@@ -115,12 +128,10 @@ export default function App() {
             {/* preview + controls row */}
             <div className="flex gap-8 items-start">
 
-              {/* image preview */}
               <div className="shrink-0">
-                <PreviewImage src={preview} detections={detections} />
+                <PreviewImage src={preview} items={groups} active={active} onSelect={setActive} />
               </div>
 
-              {/* right side */}
               <div className="flex flex-col gap-6 flex-1 min-w-0 pt-1">
 
                 {/* file info */}
@@ -138,21 +149,27 @@ export default function App() {
                     <div className="flex items-center gap-2">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
                       <span className="text-sm text-emerald-400 font-medium">
-                        {items.length} results found
+                        {total} results found
                       </span>
                     </div>
-                    {detections.length > 0 && (
-                      <p className="text-xs text-white/25 pl-3.5">
-                        {detections.length} clothing item{detections.length !== 1 ? 's' : ''} detected
-                      </p>
-                    )}
+                    <p className="text-xs text-white/25 pl-3.5">
+                      {mode === 'recommend'
+                        ? detected > 0
+                          ? `${detected} clothing item${detected !== 1 ? 's' : ''} detected`
+                          : 'No garments detected, so the whole photo was searched'
+                        : 'Searched the whole photo'}
+                      {' · '}model v{result.model_version} · {Math.round(result.latency_ms)} ms
+                    </p>
+                    <p className="text-xs text-white/20 pl-3.5">
+                      Rate results with 👍 / 👎. Your ratings retrain the similarity model.
+                    </p>
                   </div>
                 )}
 
                 {state === STATES.ERROR && (
                   <div className="flex flex-col gap-1 bg-red-500/8 border border-red-500/15 rounded-xl px-4 py-3">
                     <span className="text-xs font-semibold text-red-400 uppercase tracking-wider">
-                      Not a fashion image
+                      Something went wrong
                     </span>
                     <span className="text-sm text-red-400/60 leading-relaxed">{error}</span>
                   </div>
@@ -184,29 +201,41 @@ export default function App() {
               </div>
             </div>
 
-            {/* divider */}
-            {state === STATES.DONE && items.length > 0 && (
-              <div className="border-t border-white/5" />
-            )}
-
-            {/* results */}
-            {state === STATES.DONE && items.length > 0 && (
-              <section className="flex flex-col gap-5 pb-12">
+            {/* results, one section per detected garment */}
+            {state === STATES.DONE && groups.map((g) => (
+              <section
+                key={g.det_idx}
+                id={`det-${g.det_idx}`}
+                onMouseEnter={() => setActive(g.det_idx)}
+                onMouseLeave={() => setActive(null)}
+                className="flex flex-col gap-5 pt-8 border-t border-white/5 last:pb-12 scroll-mt-20"
+              >
                 <div className="flex items-baseline gap-3">
-                  <h2 className="text-sm font-semibold text-white/70">
-                    {mode === 'recommend' ? 'Recommended items' : 'Similar items'}
-                  </h2>
-                  <span className="text-xs text-white/20">{items.length} results</span>
+                  <h2 className="text-sm font-semibold text-white/70 capitalize">{g.category}</h2>
+                  <span className="text-xs text-white/20">
+                    {g.source === 'detector'
+                      ? `detected · ${Math.round(g.confidence * 100)}% confidence`
+                      : `whole photo · looks like ${g.category}`}
+                  </span>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
-                  {items.map((item) => (
-                    <ProductCard key={item.id} item={item} />
-                  ))}
-                </div>
+                {g.results.length > 0 ? (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
+                    {g.results.map((item) => (
+                      <ProductCard
+                        key={item.item_id}
+                        item={item}
+                        rating={ratings[`${g.det_idx}:${item.item_id}`]}
+                        onRate={(label) => rate(g.det_idx, item.item_id, label)}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-white/25">No matches for this filter. Try “All”.</p>
+                )}
               </section>
-            )}
+            ))}
 
-            {state === STATES.DONE && items.length === 0 && (
+            {state === STATES.DONE && total === 0 && (
               <div className="text-center py-20">
                 <p className="text-3xl mb-3 opacity-20">◎</p>
                 <p className="text-sm font-medium text-white/30">No results found</p>
@@ -222,6 +251,13 @@ export default function App() {
         )}
 
       </main>
+
+      <footer className="border-t border-white/5">
+        <div className="max-w-7xl mx-auto px-6 h-12 flex items-center justify-between text-xs text-white/20">
+          <span>Detection: YOLOv5 · Similarity: fine-tuned ResNet-18 embeddings · Search: exact cosine</span>
+          <a href="/admin" className="hover:text-white/50 transition-colors">Developer dashboard →</a>
+        </div>
+      </footer>
     </div>
   )
 }

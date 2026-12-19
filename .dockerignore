@@ -1,0 +1,13 @@
+.git
+.venv
+data
+mlruns
+logs
+uploads
+roboflow_dataset*
+frontend/node_modules
+frontend/dist
+models/*
+!models/detector
+**/__pycache__
+.env

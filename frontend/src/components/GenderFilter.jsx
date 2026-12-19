@@ -1,5 +1,5 @@
 const OPTIONS = [
-  { value: 'unisex', label: 'All' },
+  { value: 'all',    label: 'All' },
   { value: 'men',    label: 'Men' },
   { value: 'women',  label: 'Women' },
 ]
