@@ -1,17 +1,6 @@
 const BASE = '/api/v1'
 
-export async function getRecommendations(file, gender = 'unisex', topK = 20) {
-  const form = new FormData()
-  form.append('file', file)
-
-  const params = new URLSearchParams({ gender })
-  if (topK) params.set('top_k', topK)
-
-  const res = await fetch(`${BASE}/recommend?${params}`, {
-    method: 'POST',
-    body: form,
-  })
-
+async function asJson(res) {
   if (!res.ok) {
     const err = await res.json().catch(() => ({}))
     throw new Error(err.detail || `HTTP ${res.status}`)
@@ -19,26 +8,23 @@ export async function getRecommendations(file, gender = 'unisex', topK = 20) {
   return res.json()
 }
 
-export async function findSimilar(file, topK = 20) {
+function upload(path, file, gender, topK) {
   const form = new FormData()
   form.append('file', file)
+  form.append('gender', gender)
+  form.append('top_k', String(topK))
+  return fetch(`${BASE}/${path}`, { method: 'POST', body: form }).then(asJson)
+}
 
-  const params = new URLSearchParams()
-  if (topK) params.set('top_k', topK)
+export const getRecommendations = (file, gender = 'all', topK = 8) => upload('recommend', file, gender, topK)
+export const findSimilar = (file, gender = 'all', topK = 12) => upload('find-similar', file, gender, topK)
 
-  const res = await fetch(`${BASE}/find-similar?${params}`, {
+export function sendFeedback({ requestId, detIdx, itemId, label }) {
+  return fetch(`${BASE}/feedback`, {
     method: 'POST',
-    body: form,
-  })
-
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}))
-    throw new Error(err.detail || `HTTP ${res.status}`)
-  }
-  return res.json()
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ request_id: requestId, det_idx: detIdx, item_id: itemId, label }),
+  }).then(asJson)
 }
 
-export async function healthCheck() {
-  const res = await fetch(`${BASE}/health`)
-  return res.json()
-}
+export const healthCheck = () => fetch('/api/health').then(asJson)

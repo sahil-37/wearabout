@@ -1,79 +1,39 @@
 # Python
 __pycache__/
 *.py[cod]
-*$py.class
-*.so
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-pip-wheel-metadata/
-share/python-wheels/
 *.egg-info/
-.installed.cfg
-*.egg
-MANIFEST
-
-# Virtual Environment
+.venv/
 venv/
-ENV/
-env/
-.venv
+.pytest_cache/
+.coverage
 
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-.DS_Store
-
-# Environment Variables
+# Environment
 .env
 .env.local
 
-# Data and Models
+# Data and runtime state (rebuilt by `make data` / the worker)
 data/
-models/
-uploads/
+mlruns/
+mlartifacts/
 logs/
-
-# Jupyter
-.ipynb_checkpoints
-*.ipynb
-
-# Testing
-.pytest_cache/
-.coverage
-htmlcov/
-
-# OS
-Thumbs.db
-.DS_Store
+uploads/
 *.log
 
-# Frontend build
-frontend/dist/
-frontend/node_modules/
+# Models: only the detector weights are versioned in git
+models/*
+!models/detector/
 
-# MLflow runs
-mlruns/
-
-# Downloaded datasets
+# Old local datasets
 roboflow_dataset/
 roboflow_dataset.zip
 
-# Data versions
-data/versions/
-data/classifier/
-data/coco_val2017/
-models/fashion_gate.pth
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.ipynb_checkpoints

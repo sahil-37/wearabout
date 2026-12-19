@@ -1,25 +1,67 @@
-version: '3.8'
+# docker compose up --build
+#   user app        http://localhost:8000
+#   developer dash  http://localhost:8000/admin   (token: ADMIN_TOKEN, default change-me)
+#   MLflow          http://localhost:5001
+#   Prometheus      http://localhost:9090
+# The worker downloads the public catalog and trains the first model on first start.
+
+x-common: &common
+  env_file:
+    - path: .env
+      required: false
+  environment: &env
+    MLFLOW_TRACKING_URI: http://mlflow:5000
+    WEARABOUT_DATA_DIR: /app/data
+    ADMIN_TOKEN: ${ADMIN_TOKEN:-change-me}
+  volumes:
+    - wearabout-data:/app/data
+  restart: unless-stopped
 
 services:
-  api:
-    build: .
-    ports:
-      - "8000:8000"
-    environment:
-      - HOST=0.0.0.0
-      - PORT=8000
-      - DEBUG=False
-      - ENVIRONMENT=production
-      - MODEL_DEVICE=cpu
-    volumes:
-      - ./uploads:/app/uploads
-      - ./data:/app/data
-      - ./models:/app/models
-      - ./logs:/app/logs
-    restart: unless-stopped
+  mlflow:
+    <<: *common
+    build: { context: ., target: serve }
+    image: wearabout-serve
+    command: >
+      mlflow server --host 0.0.0.0 --port 5000
+      --backend-store-uri sqlite:////app/data/mlops/mlflow.db
+      --artifacts-destination /app/data/mlops/artifacts
+      --allowed-hosts "*"
+    entrypoint: ["sh", "-c", "mkdir -p /app/data/mlops && exec \"$$@\"", "--"]
+    ports: ["5001:5000"]
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
+      test: ["CMD", "curl", "-fs", "localhost:5000/health"]
+      interval: 10s
+      retries: 12
+
+  api:
+    <<: *common
+    build: { context: ., target: serve }
+    image: wearabout-serve
+    depends_on:
+      mlflow: { condition: service_healthy }
+    ports: ["8000:8000"]
+
+  worker:
+    <<: *common
+    build: { context: ., target: train }
+    image: wearabout-train
+    shm_size: 1gb  # PyTorch DataLoader workers share batches through /dev/shm
+    depends_on:
+      mlflow: { condition: service_healthy }
+    environment:
+      <<: *env
+      TRAIN_DEVICE: cpu
+      EPOCHS: ${EPOCHS:-6}
+      FINETUNE_EPOCHS: ${FINETUNE_EPOCHS:-2}
+
+  prometheus:
+    image: prom/prometheus:v3.4.0
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports: ["9090:9090"]
+    depends_on: [api]
+    restart: unless-stopped
+
+volumes:
+  wearabout-data:
